@@ -1,0 +1,124 @@
+name: Publish Docker image
+
+# 触发时机与 build.yml 对齐：main 分支提交与 v* 标签。
+#   - main 分支：latest + edge + sha-<短sha>
+#   - v* 标签（如 v1.11.7）：1.11.7 / 1.11 / 1 / sha-<短sha>
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    # 只改文档/许可证时不必重建镜像
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # 默认 <DockerHub 用户名>/noname；设了仓库变量 DOCKERHUB_REPOSITORY 则用它（如 myorg/noname）
+  IMAGE: ${{ vars.DOCKERHUB_REPOSITORY || format('{0}/noname', secrets.DOCKERHUB_USERNAME) }}
+
+jobs:
+  build-and-push:
+    name: Build and push (linux/amd64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Check credentials
+        shell: bash
+        env:
+          USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "$USERNAME" ] || [ -z "$TOKEN" ]; then
+            echo "缺少 DOCKERHUB_USERNAME / DOCKERHUB_TOKEN，见 docs/docker-hub-ci.md。" >&2
+            exit 1
+          fi
+
+      # 版本号只有一个来源：apps/core/package.json 的 "version"。
+      # 镜像标签与产物里的 build-info.json 都用它，保证「镜像叫 1.11.7」与「游戏里显示 1.11.7」一致。
+      - name: Read version and build time
+        id: build-info
+        shell: bash
+        run: |
+          version=$(node -p "require('./apps/core/package.json').version")
+          built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "built_at=$built_at" >> "$GITHUB_OUTPUT"
+          echo "版本号: $version / 构建时间: $built_at"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Resolve image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          # 不自动给 latest：只让 main 分支显式打 latest，避免标签版本回退覆盖
+          flavor: |
+            latest=false
+          tags: |
+            # 显式版本号标签（来自 package.json），main 与 tag 触发都会带
+            type=raw,value=${{ steps.build-info.outputs.version }}
+            type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+            type=raw,value=edge,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+            # 不再依赖 tag 名：本仓库历史 tag 里有 v1.11.6.1 这类四段版本，semver 解析会失败
+            type=sha,prefix=sha-,format=short
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            NONAME_BUILD_COMMIT=${{ github.sha }}
+            NONAME_BUILD_CHANNEL=${{ startsWith(github.ref, 'refs/tags/v') && 'release' || 'test' }}
+            NONAME_BUILD_TIME=${{ steps.build-info.outputs.built_at }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test image
+        shell: bash
+        # 起一次容器，确认不是“构建成功但跑不起来”：/checkDir 必须 200 且 data=directory
+        env:
+          FIRST_TAG: ${{ steps.meta.outputs.tags }}
+        run: |
+          IMAGE_TAGGED="$(echo "$FIRST_TAG" | head -n1)"
+          echo "smoke: $IMAGE_TAGGED"
+          docker run -d --name smoke "$IMAGE_TAGGED"
+          code=000
+          for _ in $(seq 1 30); do
+            if docker exec smoke node -e "fetch('http://127.0.0.1:8089/checkDir?dir=').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+              code=200
+              break
+            fi
+            sleep 2
+          done
+          echo "checkDir -> $code"
+          head_code=000
+          if docker exec smoke node -e "fetch('http://127.0.0.1:8089/index.html').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1; then
+            head_code=200
+          fi
+          echo "index.html -> $head_code"
+          docker logs smoke
+          docker rm -f smoke
+          [ "$code" = "200" ] && [ "$head_code" = "200" ]

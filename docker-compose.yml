@@ -1,0 +1,22 @@
+services:
+    noname:
+        build:
+            context: .
+            dockerfile: Dockerfile
+            args:
+                # 国内构建建议换成 npmmirror
+                NPM_REGISTRY: https://registry.npmmirror.com
+        image: noname:latest
+        container_name: noname
+        restart: unless-stopped
+        ports:
+            # 宿主端口可随意改，容器内固定 8089（必须与服务端监听端口一致）
+            - "18089:8089"
+        # 不挂 /app/dist：游戏本体在镜像里；挂空卷会盖住镜像内的站点文件导致 404。
+        # 进度/设置存在浏览器本地存储，服务端无需持久化。
+        # 确实要替换扩展时才单独挂子目录，例如：
+        # volumes:
+        #     - ./extension:/app/dist/extension
+
+# 以当前 compose 文件身份验证（会重新打印健康状态，绕开 HEALTHCHECK 的缓存）：
+#   docker exec noname node -e "require('http').get('http://'+require('os').networkInterfaces().eth0[0].address+':8089/checkDir?dir=.',r=>{let b='';r.on('data',c=>b+=c).on('end',()=>console.log(r.statusCode,b))})"
