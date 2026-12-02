@@ -59,11 +59,19 @@ RUN if [ -n "${NONAME_BUILD_COMMIT}${NONAME_BUILD_CHANNEL}${NONAME_BUILD_TIME}" 
 		NONAME_BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)" pnpm build; \
 	fi
 
-# 3) 用 pnpm deploy 抽出一份仅含包自身生产依赖的目录，供运行阶段使用
-#    sharedWorkspaceLockfile: false 下根 lock 与 fs 自己的 lock 不一致，
+# 3) 用 pnpm deploy 抽出仅含包自身生产依赖的目录，供运行阶段使用
+#    sharedWorkspaceLockfile: false 下根 lock 与包自己的 lock 不一致，
 #    显式删掉抽出来的 lock 文件，避免 pnpm 误判项目目录
-RUN pnpm --filter @noname/fs deploy --prod --legacy /opt/noname-fs \
-	&& rm -f /opt/noname-fs/pnpm-lock.yaml
+#    - @noname/fs     Web 客户端静态托管 + 本地文件接口（8089）
+#    - @noname/server 联机房间服务（WebSocket，8082）。只需 ws 一个依赖，增量不到 1MB。
+#      pnpm deploy 只搬 package.json 声明的东西（files: ["dist"]），不含 tsup 产物，
+#      所以先单独 build 再把 dist 拷进 deploy 目录，否则运行阶段缺 /app/server/dist。
+RUN pnpm --filter @noname/server build \
+	&& pnpm --filter @noname/fs deploy --prod --legacy /opt/noname-fs \
+	&& rm -f /opt/noname-fs/pnpm-lock.yaml \
+	&& pnpm --filter @noname/server deploy --prod --legacy /opt/noname-server \
+	&& rm -f /opt/noname-server/pnpm-lock.yaml \
+	&& cp -a /app/packages/server/dist /opt/noname-server/dist
 
 # 4) 给运行阶段准备站点目录（裁剪必须在 debian 里做：运行阶段是 alpine，没有 GNU find）
 #    - src/：TS 源码副本（编译中间产物），运行只需要编译好的 js
@@ -84,21 +92,24 @@ FROM node:24-alpine AS runtime
 ENV NODE_ENV=production \
 	NONAME_HOST=0.0.0.0 \
 	NONAME_PORT=8089 \
-	NONAME_DIRNAME=/app/dist
+	NONAME_DIRNAME=/app/dist \
+	NONAME_SERVER_PORT=8082
 
 WORKDIR /app
 
 COPY --from=build /opt/noname-fs/ /app/
+COPY --from=build /opt/noname-server/ /app/server/
 COPY --from=build /opt/noname-dist /app/dist
 
-COPY docker/entrypoint.sh docker/server.cjs docker/healthcheck.cjs docker/fastify-bind-all.cjs /app/docker/
+COPY docker/entrypoint.sh docker/server.cjs docker/healthcheck.cjs docker/fastify-bind-all.cjs docker/run-server.cjs /app/docker/
 RUN chmod +x /app/docker/entrypoint.sh
 
 # 不挂 /app/dist：它同时是静态站点根（packages/fs/src/index.ts:76-81）、文件接口根（packages/fs/src/index.ts:34-46），
 # 空卷覆盖后会连 index.html 都没有。需要改扩展 / 自定义资源时按需单独挂子目录，
 # 例如 -v ./extension:/app/dist/extension（目录在镜像里已存在，挂载不会覆盖兄弟目录）。
 
-EXPOSE 8089
+# 8089 Web 客户端（页面 + 本地文件接口），8082 联机 WebSocket 服务
+EXPOSE 8089 8082
 
 # 探活不用 127.0.0.1：Docker 的端口发布是从容器 eth0 连入的，服务只绑回环时
 # 127.0.0.1 仍然通（假健康）。healthcheck.cjs 用非回环地址探测，能区分这两种情况。

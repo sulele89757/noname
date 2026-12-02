@@ -10,13 +10,20 @@ services:
         container_name: noname
         restart: unless-stopped
         ports:
-            # 宿主端口可随意改，容器内固定 8089（必须与服务端监听端口一致）
+            # 宿主端口可随意改，容器内固定 8089（Web）/ 8082（联机 WS）
             - "18089:8089"
+            - "18080:8082"
+        environment:
+            # 只想单机玩、不需要联机时设为 1，容器内就只跑 Web 服务
+            NONAME_DISABLE_SERVER: "0"
         # 不挂 /app/dist：游戏本体在镜像里；挂空卷会盖住镜像内的站点文件导致 404。
         # 进度/设置存在浏览器本地存储，服务端无需持久化。
         # 确实要替换扩展时才单独挂子目录，例如：
         # volumes:
         #     - ./extension:/app/dist/extension
 
-# 以当前 compose 文件身份验证（会重新打印健康状态，绕开 HEALTHCHECK 的缓存）：
+# 健康状态查看（绕开 HEALTHCHECK 缓存）：
 #   docker exec noname node -e "require('http').get('http://'+require('os').networkInterfaces().eth0[0].address+':8089/checkDir?dir=.',r=>{let b='';r.on('data',c=>b+=c).on('end',()=>console.log(r.statusCode,b))})"
+#
+# 联机服务自检：
+#   docker exec noname node -e "const ws=new (require('/app/server/node_modules/ws'))('ws://127.0.0.1:8082');ws.on('open',()=>console.log('ws open'));ws.on('message',m=>console.log('ws msg',String(m).slice(0,80)));ws.on('error',e=>console.log('ws err',e.message))"
