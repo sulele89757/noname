@@ -36,12 +36,15 @@
 | 触发 | 产出的标签 | 例子 |
 | --- | --- | --- |
 | push 到 `main` | `latest`、`edge` | `xxx/noname:latest` |
-| 推送 tag `v*` | `<package.json 版本号>` | `xxx/noname:1.11.6.1` |
+| 推送 tag `v*` | `<package.json 版本号>` | `xxx/noname:1.11.7` |
 | 手动 workflow_dispatch | 取决于当前 ref | — |
 
 - **版本号标签只在推 tag 时出现**。主干上的 `apps/core/package.json` 写着「下一个待发布版本」
   （上游刚发 `v1.11.6.1` 时 main 已经是 `1.11.7`），若 main 也打这个号，标签会被后续提交反复覆盖，
   等正式发布时内容早已不是那个版本。
+- **早于 Docker 支持的版本没有镜像**。`Dockerfile`、`docker/` 与 `docker-publish.yml` 是合入
+  `v1.11.6.1` **之后**才加的，所以给 `v1.11.6.1` 这个 tag 推上去也构建不出来——那一版源码里没有这些文件。
+  同理不能拿旧 tag 起分支再 cherry-pick Docker 提交来「补历史版本」，那是自维护陈旧的游戏代码。
 - `latest` 只在默认分支上打，**打 tag 不会覆盖 `latest`**，避免发版把最新镜像回退。
 - 标签名取自 `apps/core/package.json` 的 `version`，不从 tag 名解析：本仓库历史 tag 里
   有 `v1.11.6.1` 这类四段版本，semver 解析会失败。
