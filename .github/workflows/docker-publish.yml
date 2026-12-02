@@ -73,11 +73,14 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            # 显式版本号标签（来自 package.json），main 与 tag 触发都会带
-            type=raw,value=${{ steps.build-info.outputs.version }}
+            # 版本号标签只在推 tag 时出现：main 上的 package.json 指向“下一个待发布版本”
+            # （例如上游刚发 v1.11.6.1，main 已经写着 1.11.7），若 main 也打 1.11.7，
+            # 这个标签会被后续提交反复覆盖，等真发布时内容早已不是 1.11.7。
+            type=raw,value=${{ steps.build-info.outputs.version }},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            # main 分支只给滚动标签
             type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
             type=raw,value=edge,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-            # 不再依赖 tag 名：本仓库历史 tag 里有 v1.11.6.1 这类四段版本，semver 解析会失败
+            # 不依赖 tag 名：本仓库历史 tag 里有 v1.11.6.1 这类四段版本，semver 解析会失败
             type=sha,prefix=sha-,format=short
 
       - name: Build and push
@@ -122,3 +125,43 @@ jobs:
           docker logs smoke
           docker rm -f smoke
           [ "$code" = "200" ] && [ "$head_code" = "200" ]
+
+      - name: Sync Docker Hub overview
+        shell: bash
+        # 把 docs/dockerhub-overview.md 同步到仓库页的 Overview（full_description）。
+        # 用旧的 PATCH /v2/repositories/ 路由：v2-beta 没有写 description 的接口。
+        # 凭据沿用同一个 DOCKERHUB_TOKEN（PAT 带 Read & Write 即可）。
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          IMAGE: ${{ env.IMAGE }}
+        run: |
+          set -euo pipefail
+          repo="${IMAGE##*/}"
+          desc_file="docs/dockerhub-overview.md"
+          if [ ! -f "$desc_file" ]; then
+            echo "找不到 $desc_file，跳过 Overview 同步"
+            exit 0
+          fi
+
+          # 文件里预留的占位符替换成实际账号，避免文档里出现 <你的用户名>
+          body=$(mktemp)
+          python3 - "$desc_file" "$DOCKERHUB_USERNAME" "$body" <<'PY'
+          import json, sys
+          src, user, out = sys.argv[1], sys.argv[2], sys.argv[3]
+          text = open(src, encoding="utf-8").read().replace("<你的用户名>", user)
+          json.dump({"full_description": text}, open(out, "w", encoding="utf-8"), ensure_ascii=False)
+          PY
+
+          code=$(curl -sS -o /tmp/hub-resp.json -w '%{http_code}' \
+            -X PATCH "https://hub.docker.com/v2/repositories/$DOCKERHUB_USERNAME/$repo/" \
+            -u "$DOCKERHUB_USERNAME:$DOCKERHUB_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data-binary "@$body")
+          echo "PATCH -> $code"
+          if [ "$code" != "200" ]; then
+            echo "Docker Hub Overview 同步失败：" >&2
+            head -c 500 /tmp/hub-resp.json >&2 || true
+            exit 1
+          fi
+          echo "已同步 $repo 的 Overview（$(wc -c <"$desc_file") 字节）"

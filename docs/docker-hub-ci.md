@@ -36,10 +36,15 @@
 | 触发 | 产出的标签 | 例子 |
 | --- | --- | --- |
 | push 到 `main` | `latest`、`edge`、`sha-<7位sha>` | `xxx/noname:latest` |
-| 推送 tag `v1.11.7` | `1.11.7`、`1.11`、`1`、`sha-<7位sha>` | `xxx/noname:1.11.7` |
-| 手动 workflow_dispatch | 同 `main` | — |
+| 推送 tag `v*` | `<package.json 版本号>`、`sha-<7位sha>` | `xxx/noname:1.11.7` |
+| 手动 workflow_dispatch | 取决于当前 ref | — |
 
+- **版本号标签只在推 tag 时出现**。主干上的 `apps/core/package.json` 写着「下一个待发布版本」
+  （上游刚发 `v1.11.6.1` 时 main 已经是 `1.11.7`），若 main 也打这个号，标签会被后续提交反复覆盖，
+  等正式发布时内容早已不是那个版本。
 - `latest` 只在默认分支上打，**打 tag 不会覆盖 `latest`**，避免发版把最新镜像回退。
+- 标签名取自 `apps/core/package.json` 的 `version`，不从 tag 名解析：本仓库历史 tag 里
+  有 `v1.11.6.1` 这类四段版本，semver 解析会失败。
 - 只改 `**.md` 或 `LICENSE` 不触发（`paths-ignore`）；改 Dockerfile / 源码 / 构建脚本都会触发。
 - 自动操作不能触发别的 workflow，而 `GITHUB_TOKEN` 推的提交也不会再触发，所以不存在互相触发死循环。
 - 每次运行都用 `cache-from/to type=gha` 的层缓存，改一个小文件时重建一般 1–2 分钟。
