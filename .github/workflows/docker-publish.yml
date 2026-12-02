@@ -129,7 +129,10 @@ jobs:
       - name: Sync Docker Hub overview
         shell: bash
         # 把 docs/dockerhub-overview.md 同步到仓库页的 Overview（full_description）。
-        # 用旧的 PATCH /v2/repositories/ 路由：v2-beta 没有写 description 的接口。
+        #
+        # 认证是这里的坑：Docker Hub 的 API 只认 JWT bearer token，不认 HTTP Basic。
+        # 用 `curl -u user:PAT` 直连 PATCH 会一直 401 {"message":"unauthorized"}。
+        # 正确流程是先用 PAT 换 JWT（POST /v2/users/login），再带 Bearer 调 PATCH。
         # 凭据沿用同一个 DOCKERHUB_TOKEN（PAT 带 Read & Write 即可）。
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -144,7 +147,33 @@ jobs:
             exit 0
           fi
 
-          # 文件里预留的占位符替换成实际账号，避免文档里出现 <你的用户名>
+          # 1) 用 PAT 换 JWT。注意：这一步失败要给出明确提示，否则后面 401 很难定位。
+          login_body=$(mktemp)
+          python3 - "$DOCKERHUB_USERNAME" "$DOCKERHUB_TOKEN" "$login_body" <<'PY'
+          import json, sys
+          user, token, out = sys.argv[1], sys.argv[2], sys.argv[3]
+          json.dump({"username": user, "password": token}, open(out, "w"))
+          PY
+          login_resp=$(mktemp)
+          login_code=$(curl -sS -o "$login_resp" -w '%{http_code}' \
+            -X POST "https://hub.docker.com/v2/users/login" \
+            -H "Content-Type: application/json" \
+            --data-binary "@$login_body")
+          rm -f "$login_body"
+          if [ "$login_code" != "200" ]; then
+            echo "换取 Docker Hub JWT 失败（HTTP $login_code）：PAT 可能无效或权限不足" >&2
+            head -c 500 "$login_resp" >&2 || true
+            exit 1
+          fi
+          jwt=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("token",""))' "$login_resp")
+          rm -f "$login_resp"
+          if [ -z "$jwt" ]; then
+            echo "Docker Hub 登录响应里没有 token 字段" >&2
+            exit 1
+          fi
+          echo "已获取 JWT（${#jwt} 字符）"
+
+          # 2) 占位符替换成实际账号，避免文档里出现 <你的用户名>
           body=$(mktemp)
           python3 - "$desc_file" "$DOCKERHUB_USERNAME" "$body" <<'PY'
           import json, sys
@@ -153,9 +182,10 @@ jobs:
           json.dump({"full_description": text}, open(out, "w", encoding="utf-8"), ensure_ascii=False)
           PY
 
+          # 3) 带 Bearer 调 PATCH。v2-beta 没有写 description 的接口，只能用这个旧路由。
           code=$(curl -sS -o /tmp/hub-resp.json -w '%{http_code}' \
             -X PATCH "https://hub.docker.com/v2/repositories/$DOCKERHUB_USERNAME/$repo/" \
-            -u "$DOCKERHUB_USERNAME:$DOCKERHUB_TOKEN" \
+            -H "Authorization: Bearer $jwt" \
             -H "Content-Type: application/json" \
             --data-binary "@$body")
           echo "PATCH -> $code"
