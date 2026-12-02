@@ -84,6 +84,20 @@ RUN cp -a /app/dist /opt/noname-dist \
 	&& rm -rf /opt/noname-dist/src \
 	&& find /opt/noname-dist \( -name '*.map' -o -name '*.md' -o -name 'LICENSE' \) -type f -delete
 
+# 5) 把站点拆成若干体积相近的目录，供运行阶段分层 COPY。
+#    素材本身已压缩（audio 压缩率 86%、image 97%），拆层不减少总字节，目的是：
+#      - 单层变小，拉取可并行、断点重试只影响那一层（之前整块 1.33GB 卡住过一次）
+#      - 改代码只让最后一层（约 40MB）失效，素材层命中缓存
+#    目录不存在的用 `mkdir -p` 兜底，避免 COPY 因缺少源路径而失败。
+RUN mkdir -p /opt/noname-dist-parts/audio \
+	&& mv /opt/noname-dist/audio /opt/noname-dist-parts/audio/audio \
+	&& mkdir -p /opt/noname-dist-parts/image \
+	&& mv /opt/noname-dist/image /opt/noname-dist-parts/image/image \
+	&& mkdir -p /opt/noname-dist-parts/misc \
+	&& for d in extension font character theme mode card game layout image_raw; do \
+		if [ -e "/opt/noname-dist/$d" ]; then mv "/opt/noname-dist/$d" /opt/noname-dist-parts/misc/; fi; \
+	done
+
 # ---------- 运行阶段 ----------
 # 用 alpine 而不是 bookworm-slim：服务只要 sh + node + 十几 MB 的纯 JS 依赖，
 # alpine 基础镜像 172MB 对 230MB，省约 60MB 的常驻层。
@@ -99,7 +113,14 @@ WORKDIR /app
 
 COPY --from=build /opt/noname-fs/ /app/
 COPY --from=build /opt/noname-server/ /app/server/
-COPY --from=build /opt/noname-dist /app/dist
+
+# dist 按体积从大到小分层拷贝：靠前的层几乎不变，靠后的层（代码）随每次提交变化。
+# 层顺序固定为 audio(641MB) → image(542MB) → misc(97MB) → 代码(约 40MB)，
+# 这样改代码时前三个素材层仍命中缓存，拉取只需最后一块。
+COPY --from=build /opt/noname-dist-parts/audio/ /app/dist/
+COPY --from=build /opt/noname-dist-parts/image/ /app/dist/
+COPY --from=build /opt/noname-dist-parts/misc/ /app/dist/
+COPY --from=build /opt/noname-dist/ /app/dist/
 
 COPY docker/entrypoint.sh docker/server.cjs docker/healthcheck.cjs docker/fastify-bind-all.cjs docker/run-server.cjs /app/docker/
 RUN chmod +x /app/docker/entrypoint.sh
