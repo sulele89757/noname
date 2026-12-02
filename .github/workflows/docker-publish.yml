@@ -1,8 +1,8 @@
 name: Publish Docker image
 
 # 触发时机与 build.yml 对齐：main 分支提交与 v* 标签。
-#   - main 分支：latest + edge + sha-<短sha>
-#   - v* 标签（如 v1.11.7）：1.11.7 / 1.11 / 1 / sha-<短sha>
+#   - main 分支：latest + edge
+#   - v* 标签（如 v1.11.6.1）：<package.json 里的版本号>，且不覆盖 latest/edge
 on:
   push:
     branches: [main]
@@ -80,8 +80,8 @@ jobs:
             # main 分支只给滚动标签
             type=raw,value=latest,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
             type=raw,value=edge,enable=${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-            # 不依赖 tag 名：本仓库历史 tag 里有 v1.11.6.1 这类四段版本，semver 解析会失败
-            type=sha,prefix=sha-,format=short
+            # 不生成 sha-* 标签：每次提交都新增一个会在 Hub 上不断堆积。
+            # 要锁定历史构建，用镜像 digest（docker images --digests 或 Hub 的 tag 详情页）。
 
       - name: Build and push
         uses: docker/build-push-action@v6
