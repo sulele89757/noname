@@ -57,7 +57,8 @@ docker run -d \
 ### 固定版本
 
 ```bash
-docker pull sulele89757/noname:latest
+docker pull sulele89757/noname:1.11.7     # 当前已发布的版本
+docker pull sulele89757/noname:latest     # 跟随主干
 ```
 
 标签规则：
@@ -66,16 +67,18 @@ docker pull sulele89757/noname:latest
 | --- | --- | --- |
 | `latest` | 默认分支每次构建 | 主干最新构建，内容会滚动更新 |
 | `edge` | 默认分支每次构建 | 同 `latest` |
-| `<版本号>` | **只在 Docker 支持合入上游并打版本 tag 时** | 见下方说明 |
+| `<版本号>` | **只在本仓库打版本 tag 时** | 对应 `apps/core/package.json` 的正式发布版本，不会被后续提交覆盖 |
 
 > **关于版本号标签**
 >
-> 本镜像的构建脚本（`Dockerfile`、`docker/`、`.github/workflows/docker-publish.yml`）是在上游 `v1.11.6.1`**之后**才加入的，
-> 因此 `1.11.6.1` 这个版本**不存在对应的镜像**——那一版的上游源码里压根没有这些文件。
-> 同样的原因，任何早于 Docker 支持合入的版本都不会有镜像。
+> 版本号取自本仓库 `apps/core/package.json`，只在推送 `v*` tag 时生成；主干提交不会打版本号标签，
+> 所以 `latest` 滚动前进时不会把已发布的版本号指向新内容。
 >
-> 目前可用的版本号标签只有在上游正式发布、且该版本已包含 Docker 支持之后才会生成；
-> 在此之前请一律使用 `latest`。想锁定某个具体构建请用镜像 digest
+> 目前可用：**`1.11.7`**。
+>
+> 需要说明的是，`1.11.6.1` 及更早的版本**没有对应镜像**——Docker 构建脚本
+> （`Dockerfile`、`docker/`、`.github/workflows/docker-publish.yml`）是在 `v1.11.6.1` 之后才加入的，
+> 那一版源码里没有这些文件，无法构建。想锁定某个具体构建也可以用镜像 digest
 > （`docker pull` 后看 `docker images --digests`，或 Hub 的 tag 详情页）。
 
 ## 可选配置
