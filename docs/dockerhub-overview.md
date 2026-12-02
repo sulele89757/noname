@@ -1,8 +1,10 @@
 <!--
   无名杀（Noname）Docker 镜像 —— Docker Hub 仓库简介
 
-  用法：把本文件内容粘到 Docker Hub 仓库页 → Overview 编辑框（Markdown 支持）。
-  右下角选最后一次构建的 tag 后点「Save」。
+  本文件是 Docker Hub 仓库页 Overview 的唯一来源：
+  .github/workflows/docker-publish.yml 的「Sync Docker Hub overview」步骤会在
+  每次镜像构建成功后，把这里的内容 PATCH 到仓库的 full_description。
+  改完提交即可，不要再手动去 Hub 网页上编辑（会被下一次构建覆盖）。
 -->
 
 # 无名杀（Noname）—— 开箱即用的 Docker 镜像
@@ -34,7 +36,7 @@ docker run -d \
   --restart unless-stopped \
   -p 18089:8089 \
   -p 18080:8082 \
-  <你的用户名>/noname:latest
+  sulele89757/noname:latest
 ```
 
 然后浏览器打开 **http://localhost:18089** 即可。
@@ -55,7 +57,7 @@ docker run -d \
 ### 固定版本
 
 ```bash
-docker pull <你的用户名>/noname:1.11.6.1     # 上游发布版本
+docker pull sulele89757/noname:1.11.6.1     # 上游发布版本
 ```
 
 标签规则：
@@ -89,7 +91,7 @@ docker pull <你的用户名>/noname:1.11.6.1     # 上游发布版本
 ```bash
 docker run -d --name noname -p 9000:9100 \
   -e NONAME_PORT=9100 -e NONAME_DEBUG=1 \
-  <你的用户名>/noname:latest
+  sulele89757/noname:latest
 ```
 
 ## 注意事项
