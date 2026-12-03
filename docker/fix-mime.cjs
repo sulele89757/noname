@@ -36,9 +36,12 @@ const Module = require("node:module");
 const { createRequire } = require("node:module");
 
 // 只覆盖 Web 场景下有歧义的扩展名：
-//   ts  → 默认 video/mp2t，实际是 TypeScript 源码（JIT 探活用）
+//   ts → 默认 video/mp2t（MPEG-2 传输流），实际是 TypeScript 源码（JIT 探活用）。
+//   不能改成 text/typescript —— 浏览器对 module script 只接受 JavaScript 系 MIME
+//   （text/javascript、application/javascript 等），text/typescript 仍会被拒绝，
+//   报 "MIME type of 'text/typescript'"。
 const OVERRIDES = {
-	"text/typescript": ["ts"],
+	"application/javascript": ["ts"],
 };
 
 const STATIC_PKG = "@fastify/static";

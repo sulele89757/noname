@@ -1,13 +1,17 @@
 # ============================================================
 # 无名杀（Noname）+ Cloudflare Tunnel 飞牛 fnOS 部署配置
 #
-# 文件位置：/vol1/1000/docker/noname/docker-compose.yml
-#   cloudflared/config.yml                                   ← ingress 路由表
-#   cloudflared/1bc28f2f-58f5-46df-b04f-a4652b8ca535.json    ← 隧道凭据
+# 飞牛路径：/vol1/1000/docker/noname/docker-compose.yml
+#   cloudflared/config.yml                                     ← ingress 路由表
+#   cloudflared/6c02b727-8f16-45b6-aafe-e71d4ec6d353.json      ← 隧道凭据
+#
+# 本 compose 只包含无名杀自己的隧道（noname-web），
+# ban / fn / dav 等其它服务在 another 目录单独一套 compose + 隧道，互不影响：
+# 停掉本服务不会影响其它站点，反之亦然。
 #
 # ⚠ 前提（不做这步本地路由不会生效）：
-#   Cloudflare Zero Trust → Networks → Tunnels → 该隧道 → Configure
-#   → Public Hostname 里所有条目全部删除（ban / fn / dav / noname 四条）。
+#   Cloudflare Zero Trust → Networks → Tunnels → noname-web → Configure
+#   → Public Hostname 里若有条目请全部删除。
 #   控制台一旦配了 Public Hostname，cloudflared 会忽略本地 config.yml 的 ingress，
 #   日志里会看到 "Updated to new configuration"，那时路由全按控制台的来。
 #
@@ -47,13 +51,6 @@ services:
         user: "0:0"
         volumes:
             - ./cloudflared:/etc/cloudflared:ro
-        # 关键：让 cloudflared 能访问宿主机上的服务（5666 / 6065 / 9898 等）。
-        # 用 host 网络模式最省事，但那样 noname 服务名就解析不到，
-        # 所以这里保留 bridge + host-gateway，两条路都通：
-        #   noname:8082 / noname:8089   → 同 compose 网络
-        #   host.docker.internal:xxxx   → 飞牛宿主机
-        extra_hosts:
-            - "host.docker.internal:host-gateway"
         depends_on:
             noname:
                 condition: service_healthy

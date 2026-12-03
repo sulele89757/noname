@@ -1,0 +1,35 @@
+# ============================================================
+# 其它服务 + Cloudflare Tunnel 飞牛 fnOS 部署配置
+#
+# 飞牛路径：/vol1/1000/docker/other-services/docker-compose.yml
+#   cloudflared/config.yml                                   ← ingress 路由表
+#   cloudflared/1187d18f-6ae0-41a1-bb0a-ba6df0b4e5c7.json    ← 隧道凭据
+#
+# 本 compose 只跑 cloudflared，把 ban / fn / dav 三个域名转发到飞牛宿主机上的
+# 对应端口（9898 / 5666 / 6065）。这些服务本身由飞牛应用中心或宿主机管理，
+# 不在这个 compose 里。
+#
+# 与无名杀的 compose 完全独立：两条隧道、两个 compose，互不影响。
+#
+# 部署：docker compose up -d
+# ============================================================
+
+services:
+    cloudflared:
+        image: cloudflare/cloudflared:latest
+        container_name: other-tunnel
+        restart: unless-stopped
+        command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+        # 官方镜像以 nonroot(65532) 运行，读不到宿主机 root 所有的 644 文件
+        user: "0:0"
+        volumes:
+            - ./cloudflared:/etc/cloudflared:ro
+        # 关键：host.docker.internal 指向飞牛宿主机，9898/5666/6065 都在宿主机上
+        extra_hosts:
+            - "host.docker.internal:host-gateway"
+        networks:
+            - other-net
+
+networks:
+    other-net:
+        driver: bridge

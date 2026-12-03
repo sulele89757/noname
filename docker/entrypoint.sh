@@ -66,7 +66,7 @@ node --require /app/docker/fix-mime.cjs -e '
 const { createRequire } = require("node:module");
 const r = createRequire(require.resolve("@fastify/static", { paths: ["/app"] }));
 const type = r("@fastify/send").mime.getType("a.ts");
-if (!/typescript|javascript/i.test(type)) {
+if (!/^(text|application)\/(javascript|x-javascript|ecmascript)/i.test(type)) {
 	console.error(`[noname] mime 修正补丁未生效（docker/fix-mime.cjs），.ts 仍解析为 ${type}`);
 	process.exit(1);
 }
