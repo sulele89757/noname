@@ -59,9 +59,25 @@ if (name !== "patchedListen") {
 }
 ' || exit 1
 
-# --require 预载补丁：packages/fs/src/index.ts 调 app.listen 时不传 host，而 fastify 缺省
-# host 是 localhost（双回环绑定），容器外必然连不上。源码保持与上游一致，只在这里套补丁。
-export NODE_OPTIONS="--require /app/docker/fastify-bind-all.cjs ${NODE_OPTIONS:-}"
+# MIME 修正补丁自检：.ts 必须被改写成 JavaScript 系类型，否则浏览器会拒绝以
+# module script 方式加载 /jit-test.ts（详见 docker/fix-mime.cjs 注释）。
+# @fastify/send 是 @fastify/static 的嵌套依赖，必须借 static 的解析路径加载。
+node --require /app/docker/fix-mime.cjs -e '
+const { createRequire } = require("node:module");
+const r = createRequire(require.resolve("@fastify/static", { paths: ["/app"] }));
+const type = r("@fastify/send").mime.getType("a.ts");
+if (!/typescript|javascript/i.test(type)) {
+	console.error(`[noname] mime 修正补丁未生效（docker/fix-mime.cjs），.ts 仍解析为 ${type}`);
+	process.exit(1);
+}
+' || exit 1
+
+# --require 预载补丁：
+#   fastify-bind-all.cjs  packages/fs/src/index.ts 调 app.listen 时不传 host，而 fastify
+#                         缺省 host 是 localhost（双回环绑定），容器外必然连不上
+#   fix-mime.cjs          mime@3 把 .ts 当作 video/mp2t，浏览器会拒绝加载 /jit-test.ts
+# 源码保持与上游一致，只在这里套补丁。
+export NODE_OPTIONS="--require /app/docker/fastify-bind-all.cjs --require /app/docker/fix-mime.cjs ${NODE_OPTIONS:-}"
 
 # ---------- 双进程管理 ----------
 # alpine 里没有 tini/bash，用 sh 的 wait + trap 手写一个最小监督：

@@ -1,0 +1,65 @@
+# ============================================================
+# 无名杀（Noname）+ Cloudflare Tunnel 飞牛 fnOS 部署配置
+#
+# 文件位置：/vol1/1000/docker/noname/docker-compose.yml
+#   cloudflared/config.yml                                   ← ingress 路由表
+#   cloudflared/1bc28f2f-58f5-46df-b04f-a4652b8ca535.json    ← 隧道凭据
+#
+# ⚠ 前提（不做这步本地路由不会生效）：
+#   Cloudflare Zero Trust → Networks → Tunnels → 该隧道 → Configure
+#   → Public Hostname 里所有条目全部删除（ban / fn / dav / noname 四条）。
+#   控制台一旦配了 Public Hostname，cloudflared 会忽略本地 config.yml 的 ingress，
+#   日志里会看到 "Updated to new configuration"，那时路由全按控制台的来。
+#
+# 部署：docker compose up -d
+# ============================================================
+
+services:
+    noname:
+        image: sulele89757/noname:1.11.7
+        container_name: noname
+        restart: unless-stopped
+        # 端口只绑回环：外部访问一律经 cloudflared 走 Docker 网络，
+        # 不需要把服务暴露到宿主机。要局域网直连就去掉 "127.0.0.1:" 前缀。
+        ports:
+            - "127.0.0.1:18089:8089"
+            - "127.0.0.1:18080:8082"
+        environment:
+            NONAME_DISABLE_SERVER: "0"
+            NONAME_HOST: "0.0.0.0"
+        healthcheck:
+            test: ["CMD", "node", "/app/docker/healthcheck.cjs"]
+            interval: 30s
+            timeout: 8s
+            start_period: 20s
+            retries: 3
+        networks:
+            - noname-net
+
+    cloudflared:
+        image: cloudflare/cloudflared:latest
+        container_name: noname-tunnel
+        restart: unless-stopped
+        # 配置文件模式：只有它能写多条 ingress（--token 模式无法做路级分流）
+        command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+        # 官方镜像以 nonroot(65532) 运行，读不到宿主机 root 所有的 644 文件，
+        # 会报 `open /etc/cloudflared/config.yml: permission denied`，故用 root。
+        user: "0:0"
+        volumes:
+            - ./cloudflared:/etc/cloudflared:ro
+        # 关键：让 cloudflared 能访问宿主机上的服务（5666 / 6065 / 9898 等）。
+        # 用 host 网络模式最省事，但那样 noname 服务名就解析不到，
+        # 所以这里保留 bridge + host-gateway，两条路都通：
+        #   noname:8082 / noname:8089   → 同 compose 网络
+        #   host.docker.internal:xxxx   → 飞牛宿主机
+        extra_hosts:
+            - "host.docker.internal:host-gateway"
+        depends_on:
+            noname:
+                condition: service_healthy
+        networks:
+            - noname-net
+
+networks:
+    noname-net:
+        driver: bridge

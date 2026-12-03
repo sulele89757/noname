@@ -122,7 +122,7 @@ COPY --from=build /opt/noname-dist-parts/image/ /app/dist/
 COPY --from=build /opt/noname-dist-parts/misc/ /app/dist/
 COPY --from=build /opt/noname-dist/ /app/dist/
 
-COPY docker/entrypoint.sh docker/server.cjs docker/healthcheck.cjs docker/fastify-bind-all.cjs docker/run-server.cjs /app/docker/
+COPY docker/entrypoint.sh docker/server.cjs docker/healthcheck.cjs docker/fastify-bind-all.cjs docker/fix-mime.cjs docker/run-server.cjs /app/docker/
 RUN chmod +x /app/docker/entrypoint.sh
 
 # 不挂 /app/dist：它同时是静态站点根（packages/fs/src/index.ts:76-81）、文件接口根（packages/fs/src/index.ts:34-46），
