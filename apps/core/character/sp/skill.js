@@ -284,7 +284,7 @@ const skills = {
 				return;
 			}
 			if (!cailian) {
-				cailian = game.createCard2("ol_cailian", "none", null);
+				cailian = game.createCard2("ol_cailian", "heart", 1);
 				player.$gain2(cailian, false);
 				await game.delayx();
 			}
@@ -1431,7 +1431,7 @@ const skills = {
 				},
 				hookTrigger: {
 					block(event, player, name, skill) {
-						if (!player.additionalSkills.olshilun?.includes(skill)) return false;
+						if (!player.additionalSkills.olshilun?.includes(get.sourceSkillFor(skill))) return false;
 						if (event.player !== player || (!["phaseJieshuBegin", "damageEnd"].includes(name) && event.name !== "chooseToUse")) return true;
 						if (event.name === "chooseToUse" && (event.getParent().name !== "phaseUse" || event.getParent().player !== player)) return true;
 						return player.getStorage("olshilun_ban").includes(event.name === "chooseToUse" ? "phaseUse" : event.name);
