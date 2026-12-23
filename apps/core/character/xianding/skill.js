@@ -525,7 +525,7 @@ const skills = {
 			}
 			const result = await player
 				.chooseBool({
-					prompt: "绝殉：是否对自己造成一点火焰伤害？",
+					prompt: "绝殉：是否对自己造成1点火焰伤害？",
 					ai() {
 						const player = get.player();
 						return player.hp > 2 && game.hasPlayer(current => current.isLinked() && get.attitude(player, current) < 0) && player.isLinked();
@@ -5263,12 +5263,12 @@ const skills = {
 				charlotte: true,
 				mod: {
 					cardname(card, player) {
-						if (card.hasGaintag("eternal_dcsbshedao_global")) {
+						if (get.itemtype(card) === "card" && card.hasGaintag("eternal_dcsbshedao_global")) {
 							return "sha";
 						}
 					},
 					cardnature(card, player) {
-						if (card.hasGaintag("eternal_dcsbshedao_global")) {
+						if (get.itemtype(card) === "card" && card.hasGaintag("eternal_dcsbshedao_global")) {
 							return "thunder";
 						}
 					},
@@ -24761,7 +24761,7 @@ const skills = {
 		enable: "phaseUse",
 		usable: 1,
 		filter(event, player) {
-			return player.countCards("he") > 0 && game.hasPlayer(current => lib.skill.dcshangyi.filterTarget(null, player, current));
+			return game.hasPlayer(current => lib.skill.dcshangyi.filterTarget(null, player, current));
 		},
 		filterTarget(card, player, target) {
 			return target !== player;
