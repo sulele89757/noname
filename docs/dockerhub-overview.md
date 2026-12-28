@@ -67,12 +67,12 @@ docker pull sulele89757/noname:latest     # 跟随主干
 | --- | --- | --- |
 | `latest` | 默认分支每次构建 | 主干最新构建，内容会滚动更新 |
 | `edge` | 默认分支每次构建 | 同 `latest` |
-| `<版本号>` | **只在本仓库打版本 tag 时** | 对应 `apps/core/package.json` 的正式发布版本，不会被后续提交覆盖 |
+| `<版本号>` | 上游发布新 release 时自动同步，或本仓库手动打版本 tag | 对应 `apps/core/package.json` 的正式发布版本，不会被后续提交覆盖 |
 
 > **关于版本号标签**
 >
-> 版本号取自本仓库 `apps/core/package.json`，只在推送 `v*` tag 时生成；主干提交不会打版本号标签，
-> 所以 `latest` 滚动前进时不会把已发布的版本号指向新内容。
+> 版本号取自 `apps/core/package.json`，由定时任务在上游发布新 release 时自动在本仓库打 `v*` tag 生成，
+> 也可手动打 tag 生成；主干提交不会打版本号标签，所以 `latest` 滚动前进时不会把已发布的版本号指向新内容。
 >
 > 目前可用：**`1.11.7`**。
 >

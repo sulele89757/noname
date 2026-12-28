@@ -1,0 +1,134 @@
+# 监控上游 libnoname/noname 的变化并自动触发 Docker 镜像构建。
+# 每天定时检查两次（UTC 02:00 / 14:00，即北京时间 10:00 / 22:00）：
+#   - 上游 main 有新提交：合并进本 fork 的 main，触发 docker-publish.yml 更新 latest/edge
+#   - 上游有新 release：在本 fork 打对应 v* tag，构建版本号镜像，同时触发 main 更新 latest/edge
+# 由于 GITHUB_TOKEN 推的提交不会触发 push 事件，构建通过 workflow_dispatch 显式触发。
+name: Sync upstream and build
+
+on:
+  schedule:
+    - cron: '0 2,14 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+env:
+  UPSTREAM_REPO: libnoname/noname
+
+jobs:
+  sync-upstream:
+    name: Check upstream, sync main and dispatch build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork main
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Configure git identity
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+      # 读取上游 main 的提交与最新正式 release；用 merge-base 判断是否需要同步，不依赖外部状态文件。
+      - name: Inspect upstream
+        id: upstream-info
+        shell: bash
+        run: |
+          set -euo pipefail
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream main
+          upstream_sha=$(git rev-parse FETCH_HEAD)
+          echo "upstream_sha=${upstream_sha}" >> "$GITHUB_OUTPUT"
+
+          release_tag=$(curl -fsSL -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest" \
+            | jq -r 'select(.draft == false and .prerelease == false and (.tag_name | startswith("v"))) | .tag_name // empty')
+          if [ -n "$release_tag" ]; then
+            git fetch --no-tags upstream "refs/tags/${release_tag}:refs/tags/upstream-${release_tag}"
+          fi
+          echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
+          echo "上游 main: ${upstream_sha} / 最新 release: ${release_tag:-无}"
+
+      # 上游 main 领先时合并进 fork main；发生冲突直接失败，交由人工处理，避免覆盖 fork 的 Docker 文件。
+      - name: Merge upstream main
+        id: merge-main
+        shell: bash
+        env:
+          UPSTREAM_SHA: ${{ steps.upstream-info.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          base_sha=$(git merge-base HEAD "$UPSTREAM_SHA")
+          if [ "$base_sha" = "$UPSTREAM_SHA" ]; then
+            echo "fork main 已包含上游 main 的全部提交（$UPSTREAM_SHA）"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git merge-base --is-ancestor HEAD "$UPSTREAM_SHA"; then
+            git merge --ff-only "$UPSTREAM_SHA"
+          else
+            git merge --no-edit "$UPSTREAM_SHA"
+          fi
+          git push origin main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      # 上游 release 的源码没有 Dockerfile，不能直接打 tag 构建。
+      # 这里以 release 源码树叠加 fork 独有的 Docker 文件生成发布提交，再打 v* tag。
+      - name: Create release tag
+        id: release-tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.upstream-info.outputs.release_tag }}
+          UPSTREAM_SHA: ${{ steps.upstream-info.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$RELEASE_TAG" ]; then
+            echo "上游暂无正式 release"
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            echo "fork 已存在 tag ${RELEASE_TAG}，跳过"
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          release_sha=$(git rev-list -n1 "refs/tags/upstream-${RELEASE_TAG}")
+
+          git checkout -b "sync-${RELEASE_TAG}"
+          git checkout "$release_sha" -- .
+          # 剔除 release 之后由上游新增的文件，保留 fork 自己添加的 Docker 构建文件
+          git diff --name-only -z --diff-filter=A "$release_sha" "$UPSTREAM_SHA" \
+            | xargs -0 -r git rm -q -f --ignore-unmatch --
+          git add -A
+          git commit -m "chore: sync upstream ${RELEASE_TAG} for Docker image"
+          git tag "$RELEASE_TAG"
+          git push origin "refs/tags/${RELEASE_TAG}"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+
+      # workflow_dispatch 是 GITHUB_TOKEN 可以触发新运行的例外，以此绕过「token 推送不触发工作流」的限制。
+      - name: Dispatch Docker image builds
+        if: steps.merge-main.outputs.changed == 'true' || steps.release-tag.outputs.created == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN_CHANGED: ${{ steps.merge-main.outputs.changed }}
+          RELEASE_CREATED: ${{ steps.release-tag.outputs.created }}
+          RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          echo "触发 main 构建（latest / edge）"
+          gh workflow run docker-publish.yml --ref main
+          if [ "$RELEASE_CREATED" = "true" ]; then
+            echo "触发 ${RELEASE_TAG} 构建（版本号镜像）"
+            gh workflow run docker-publish.yml --ref "$RELEASE_TAG"
+          fi

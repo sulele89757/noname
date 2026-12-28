@@ -3,7 +3,7 @@
 `.github/workflows/docker-publish.yml` 会在代码更新时自动构建镜像并推送到 Docker Hub。
 本文说明它**需要你提供哪些信息**、怎么配、以及触发与打标签的规则。
 
-> 这个文件是给你自己的 fork 用的，**不要提给上游 PR**：上游（sulele89757/noname）
+> 这个文件是给你自己的 fork 用的，**不要提给上游 PR**：上游（libnoname/noname）
 > 有自己的发布节奏，Docker 镜像是你 fork 里的额外能力。
 
 ## 1. 你需要提供的信息（只有 2 个必填）
@@ -39,6 +39,15 @@
 | 推送 tag `v*` | `<package.json 版本号>` | `xxx/noname:1.11.7` |
 | 手动 workflow_dispatch | 取决于当前 ref | — |
 
+### 上游自动同步（`.github/workflows/upstream-sync.yml`）
+
+`upstream-sync.yml` 每天定时检查上游 `libnoname/noname` 两次（UTC 02:00 / 14:00，即北京时间 10:00 / 22:00），也可在 Actions 页面手动运行：
+
+- 上游 `main` 有本 fork 尚未包含的提交时，自动合并进本仓库 `main` 并推送，然后触发 `docker-publish.yml`（`main`）更新 `latest`、`edge`。
+- 上游发布新的正式 release（跳过 draft / prerelease）且本仓库尚无同名 `v*` tag 时，以该 release 源码叠加本仓库独有的 Docker 文件生成发布提交、打 `v*<版本号>` tag，并触发 `docker-publish.yml` 构建固定版本号镜像；同时触发 `main` 构建更新 `latest`、`edge`。
+- 判断是否需要同步只依赖 `git merge-base` 与本仓库 tag，不需要额外配置；仓库内置 `GITHUB_TOKEN` 已授予 `contents: write` 与 `actions: write`，无需新增 Secret。
+- 上游合并与 fork 的 Docker 文件发生冲突时工作流直接失败，需要人工解决冲突后再运行。
+
 - **版本号标签只在推 tag 时出现**。主干上的 `apps/core/package.json` 写着「下一个待发布版本」
   （上游刚发 `v1.11.6.1` 时 main 已经是 `1.11.7`），若 main 也打这个号，标签会被后续提交反复覆盖，
   等正式发布时内容早已不是那个版本。当前已有 `v1.11.7` tag，对应镜像 `xxx/noname:1.11.7` 已发布。
@@ -50,7 +59,7 @@
   有 `v1.11.6.1` 这类四段版本，semver 解析会失败。
 - **不生成 `sha-*` 标签**：每次提交都新增一个，会在 Hub 上不断堆积。要锁定历史构建请用镜像 digest。
 - 只改 `**.md` 或 `LICENSE` 不触发（`paths-ignore`）；改 Dockerfile / 源码 / 构建脚本都会触发。
-- 自动操作不能触发别的 workflow，而 `GITHUB_TOKEN` 推的提交也不会再触发，所以不存在互相触发死循环。
+- `GITHUB_TOKEN` 推的提交不会触发别的 workflow，所以 `upstream-sync.yml` 合并或打 tag 后通过 `workflow_dispatch` 显式启动 `docker-publish.yml`；`docker-publish.yml` 不会再触发其他构建，不存在死循环。
 - 每次运行都用 `cache-from/to type=gha` 的层缓存，改一个小文件时重建一般 1–2 分钟。
 - 构建完会起一个临时容器冒烟测试：`/checkDir?dir=.` 与 `/index.html` 必须 200，否则本次运行为红。
   探针在容器内部执行（`docker exec ... node -e fetch`），不走宿主端口映射——走到映射层会因为
