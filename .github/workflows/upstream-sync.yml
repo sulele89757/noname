@@ -118,8 +118,7 @@ jobs:
 
       # workflow_dispatch 是 GITHUB_TOKEN 可以触发新运行的例外，以此绕过「token 推送不触发工作流」的限制。
       - name: Dispatch Docker image builds
-        # 手动运行总是触发 main 构建，便于在派发失败后补跑；定时运行仅在有变化时构建
-        if: steps.merge-main.outputs.changed == 'true' || steps.release-tag.outputs.created == 'true' || github.event_name == 'workflow_dispatch'
+        if: steps.merge-main.outputs.changed == 'true' || steps.release-tag.outputs.created == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
