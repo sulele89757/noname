@@ -45,8 +45,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
-          git fetch --no-tags upstream main
+          # 远程名不用 upstream：gh 会优先按 upstream 远程解析仓库，导致 dispatch 发到上游而非本 fork
+          git remote add libnoname "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags libnoname main
           upstream_sha=$(git rev-parse FETCH_HEAD)
           echo "upstream_sha=${upstream_sha}" >> "$GITHUB_OUTPUT"
 
@@ -54,7 +55,7 @@ jobs:
             "https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest" \
             | jq -r 'select(.draft == false and .prerelease == false and (.tag_name | startswith("v"))) | .tag_name // empty')
           if [ -n "$release_tag" ]; then
-            git fetch --no-tags upstream "refs/tags/${release_tag}:refs/tags/upstream-${release_tag}"
+            git fetch --no-tags libnoname "refs/tags/${release_tag}:refs/tags/libnoname-${release_tag}"
           fi
           echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
           echo "上游 main: ${upstream_sha} / 最新 release: ${release_tag:-无}"
@@ -101,7 +102,7 @@ jobs:
             echo "created=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          release_sha=$(git rev-list -n1 "refs/tags/upstream-${RELEASE_TAG}")
+          release_sha=$(git rev-list -n1 "refs/tags/libnoname-${RELEASE_TAG}")
 
           git checkout -b "sync-${RELEASE_TAG}"
           git checkout "$release_sha" -- .
@@ -117,18 +118,20 @@ jobs:
 
       # workflow_dispatch 是 GITHUB_TOKEN 可以触发新运行的例外，以此绕过「token 推送不触发工作流」的限制。
       - name: Dispatch Docker image builds
-        if: steps.merge-main.outputs.changed == 'true' || steps.release-tag.outputs.created == 'true'
+        # 手动运行总是触发 main 构建，便于在派发失败后补跑；定时运行仅在有变化时构建
+        if: steps.merge-main.outputs.changed == 'true' || steps.release-tag.outputs.created == 'true' || github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           MAIN_CHANGED: ${{ steps.merge-main.outputs.changed }}
           RELEASE_CREATED: ${{ steps.release-tag.outputs.created }}
           RELEASE_TAG: ${{ steps.release-tag.outputs.tag }}
         run: |
           set -euo pipefail
           echo "触发 main 构建（latest / edge）"
-          gh workflow run docker-publish.yml --ref main
+          gh workflow run docker-publish.yml --repo "$GITHUB_REPOSITORY" --ref main
           if [ "$RELEASE_CREATED" = "true" ]; then
             echo "触发 ${RELEASE_TAG} 构建（版本号镜像）"
-            gh workflow run docker-publish.yml --ref "$RELEASE_TAG"
+            gh workflow run docker-publish.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG"
           fi
